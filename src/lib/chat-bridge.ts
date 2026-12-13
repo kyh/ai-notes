@@ -1,4 +1,4 @@
-import type { MessageStreamEvent } from "eve/client";
+import type { MessageStreamEvent } from "@/lib/tool-stream";
 
 import {
   createNotePayloadSchema,
@@ -6,7 +6,7 @@ import {
   updateNotePayloadSchema,
 } from "@/lib/assistant-schemas";
 import type { Note } from "@/lib/note-schema";
-import type { NotePatch, NotesState } from "@/lib/notes-store";
+import type { NotePatch } from "@/lib/notes-store";
 
 /**
  * What one streamed event asks the store to do. Keeping the decision separate
@@ -98,45 +98,7 @@ export const resolveToolResult = (
   }
 };
 
-/** The store surface the bridge reads and writes. */
-export type NotesWriter = Pick<NotesState, "notes" | "insertNote" | "updateNote" | "deleteNote">;
-
 export interface Notification {
   tone: "success" | "error";
   message: string;
 }
-
-/**
- * Apply one streamed event to the notes store, returning the toast the caller
- * should raise — `null` when the event asked for nothing.
- *
- * Callers must hand in a freshly read store snapshot per event: a create
- * followed by an update in the same stream only resolves if the second event
- * sees the first one's note.
- */
-export const applyStreamEvent = (
-  event: MessageStreamEvent,
-  store: NotesWriter,
-): Notification | null => {
-  const outcome = resolveToolResult(event, store.notes);
-  switch (outcome.kind) {
-    case "insert": {
-      store.insertNote(outcome.note);
-      return { message: outcome.message, tone: "success" };
-    }
-    case "update": {
-      store.updateNote(outcome.id, outcome.patch);
-      return { message: outcome.message, tone: "success" };
-    }
-    case "delete": {
-      store.deleteNote(outcome.id);
-      return { message: outcome.message, tone: "success" };
-    }
-    case "error": {
-      return { message: outcome.message, tone: "error" };
-    }
-    default: {
-      return null;
-    }
-  }
-};

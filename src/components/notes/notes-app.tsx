@@ -3,9 +3,10 @@
 import * as React from "react";
 import { NotebookPenIcon, SparklesIcon } from "lucide-react";
 
+import { useNotesStore } from "@/lib/notes-store";
 import { ChatPanel } from "@/components/chat/chat-panel";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { NoteEditor } from "@/components/notes/note-editor";
+import { DeleteReview, NoteEditor } from "@/components/notes/note-editor";
 import { NoteList } from "@/components/notes/note-list";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -41,7 +42,10 @@ const AppSkeleton = () => (
 );
 
 export const NotesApp = () => {
-  const [chatOpen, setChatOpen] = React.useState(true);
+  const library = useNotesStore((state) => state.libraryOpen);
+  const active = useNotesStore((state) => state.activeNoteId);
+  const [chatOpen, setChatOpen] = React.useState(false);
+  const [surface, setSurface] = React.useState<HTMLDivElement | null>(null);
   // Notes hydrate from localStorage on the client; gate the panes behind a
   // mount check so server and first client render agree.
   const mounted = React.useSyncExternalStore(
@@ -58,6 +62,15 @@ export const NotesApp = () => {
           <h1 className="text-sm font-semibold tracking-tight">AI Notes</h1>
         </div>
         <div className="flex items-center gap-1">
+          <Button
+            className="md:hidden"
+            variant="ghost"
+            size="sm"
+            aria-expanded={library}
+            onClick={() => useNotesStore.setState({ libraryOpen: !library })}
+          >
+            Library
+          </Button>
           <ThemeToggle />
           <Button
             variant={chatOpen ? "secondary" : "ghost"}
@@ -73,9 +86,21 @@ export const NotesApp = () => {
       <div className="flex min-h-0 flex-1">
         {mounted ? (
           <>
-            <NoteList />
-            <NoteEditor />
-            <ChatPanel open={chatOpen} onClose={() => setChatOpen(false)} />
+            <div
+              className={
+                library
+                  ? "flex max-md:fixed max-md:inset-y-12 max-md:left-0 max-md:z-20 bg-background shadow-lg"
+                  : "hidden md:flex"
+              }
+            >
+              <NoteList />
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div ref={setSurface} />
+              <NoteEditor key={active} onAsk={() => surface?.querySelector("input")?.focus()} />
+            </div>
+            <DeleteReview />
+            <ChatPanel surface={surface} open={chatOpen} onClose={() => setChatOpen(false)} />
           </>
         ) : (
           <AppSkeleton />

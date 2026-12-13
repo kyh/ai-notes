@@ -4,13 +4,13 @@ import { deleteNoteInputSchema, deleteNotePayloadSchema } from "../../src/lib/as
 
 export default defineTool({
   description:
-    "Delete a note by id. Use the exact id from the notes context. Only call this when the user explicitly asks to delete or remove a note.",
+    "Propose deletion of a note by id. The user must confirm in the dialog. Use the exact id from the notes context. Only call this when the user explicitly asks to delete or remove a note.",
   // Stateless: the client owns the notes and no-ops on unknown ids.
   execute: (input) => input,
   inputSchema: deleteNoteInputSchema,
   outputSchema: deleteNotePayloadSchema,
   toModelOutput: (output) => ({
     type: "text",
-    value: `Successfully deleted note ${output.id}.`,
+    value: `Requested user confirmation to delete note ${output.id}.`,
   }),
 });

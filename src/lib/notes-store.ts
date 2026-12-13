@@ -12,6 +12,13 @@ import { createSeedNotes } from "@/lib/seed-notes";
 export type NotePatch = Partial<Pick<Note, "title" | "content" | "tags">>;
 
 export interface NotesState {
+  query: string;
+  tagFilter: string | null;
+  libraryOpen: boolean;
+  reviewDeletes: Note[];
+  finishDelete: (note: Note, remove: boolean) => "deleted" | "stale" | "dismissed";
+  selection: { id: string; text: string; start: number; focus?: boolean } | null;
+  mode: "edit" | "preview";
   notes: Note[];
   activeNoteId: string | null;
   /** Whether the one-time seed has run — prevents seeds resurrecting after a full clear. */
@@ -45,7 +52,28 @@ const persistedStateSchema = z.object({
 
 export const useNotesStore = create<NotesState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
+      query: "",
+      tagFilter: null,
+      libraryOpen: false,
+      reviewDeletes: [],
+      finishDelete: (note, remove) => {
+        const state = get();
+        if (state.reviewDeletes[0] !== note) {
+          return "dismissed";
+        }
+        set({ reviewDeletes: state.reviewDeletes.slice(1) });
+        if (!remove) {
+          return "dismissed";
+        }
+        if (!state.notes.includes(note)) {
+          return "stale";
+        }
+        state.deleteNote(note.id);
+        return "deleted";
+      },
+      selection: null,
+      mode: "edit",
       activeNoteId: null,
       createNote: (partial) => {
         const now = new Date().toISOString();
@@ -59,12 +87,18 @@ export const useNotesStore = create<NotesState>()(
         };
         set((state) => ({
           activeNoteId: note.id,
+          mode: "edit",
+          selection: null,
+          libraryOpen: false,
+          query: "",
+          tagFilter: null,
           notes: [note, ...state.notes],
         }));
         return note;
       },
       deleteNote: (id) => {
         set((state) => ({
+          selection: state.selection?.id === id ? null : state.selection,
           activeNoteId: state.activeNoteId === id ? null : state.activeNoteId,
           notes: state.notes.filter((note) => note.id !== id),
         }));
@@ -72,6 +106,11 @@ export const useNotesStore = create<NotesState>()(
       insertNote: (note) => {
         set((state) => ({
           activeNoteId: note.id,
+          mode: "edit",
+          selection: null,
+          libraryOpen: false,
+          query: "",
+          tagFilter: null,
           notes: [note, ...state.notes.filter((n) => n.id !== note.id)],
         }));
       },
@@ -89,9 +128,11 @@ export const useNotesStore = create<NotesState>()(
           };
         }),
       seeded: false,
-      setActiveNote: (id) => set({ activeNoteId: id }),
+      setActiveNote: (id) => set({ activeNoteId: id, selection: null, libraryOpen: false }),
       updateNote: (id, patch) => {
         set((state) => ({
+          selection:
+            patch.content !== undefined && state.selection?.id === id ? null : state.selection,
           notes: state.notes.map((note) =>
             note.id === id ? { ...note, ...patch, updatedAt: new Date().toISOString() } : note,
           ),

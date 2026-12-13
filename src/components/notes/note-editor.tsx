@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { formatDistanceToNow } from "date-fns";
-import { FileTextIcon, Trash2Icon, XIcon } from "lucide-react";
+import { FileTextIcon, SparklesIcon, Trash2Icon, XIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { MarkdownPreview } from "@/components/notes/markdown-preview";
@@ -23,20 +23,32 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useNotesStore } from "@/lib/notes-store";
 
-export const NoteEditor = () => {
+const setTab = (mode: "edit" | "preview") => useNotesStore.setState({ mode, selection: null });
+
+export const NoteEditor = ({ onAsk }: { onAsk: () => void }) => {
   const notes = useNotesStore((state) => state.notes);
   const activeNoteId = useNotesStore((state) => state.activeNoteId);
   const updateNote = useNotesStore((state) => state.updateNote);
-  const deleteNote = useNotesStore((state) => state.deleteNote);
+
   const createNote = useNotesStore((state) => state.createNote);
 
-  const [tab, setTab] = React.useState<"edit" | "preview">("edit");
-  const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const tab = useNotesStore((state) => state.mode);
+
+  const selection = useNotesStore((state) => state.selection);
+  const bodyRef = React.useRef<HTMLTextAreaElement>(null);
+  React.useEffect(() => {
+    if (!selection?.focus || selection.id !== activeNoteId || !bodyRef.current) {
+      return;
+    }
+    bodyRef.current.focus();
+    bodyRef.current.setSelectionRange(selection.start, selection.start + selection.text.length);
+  }, [selection, activeNoteId]);
   const [tagInput, setTagInput] = React.useState("");
 
   const activeNote = notes.find((note) => note.id === activeNoteId);
@@ -84,7 +96,7 @@ export const NoteEditor = () => {
             onChange={(e) => updateNote(activeNote.id, { title: e.target.value })}
             placeholder="Untitled"
             aria-label="Note title"
-            className="min-w-0 flex-1 bg-transparent text-lg font-semibold tracking-tight outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent text-xl font-semibold tracking-tight outline-none placeholder:text-muted-foreground"
           />
           <Tabs
             value={tab}
@@ -98,7 +110,11 @@ export const NoteEditor = () => {
           <Button
             variant="ghost"
             size="icon-sm"
-            onClick={() => setConfirmDelete(true)}
+            onClick={() =>
+              useNotesStore.setState((state) => ({
+                reviewDeletes: [...state.reviewDeletes, activeNote],
+              }))
+            }
             aria-label="Delete note"
           >
             <Trash2Icon />
@@ -145,43 +161,83 @@ export const NoteEditor = () => {
 
       {tab === "edit" ? (
         <Textarea
+          ref={bodyRef}
+          onKeyDown={(event) => {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+              event.preventDefault();
+              onAsk();
+            }
+          }}
+          onSelect={(event) => {
+            const field = event.currentTarget;
+            const text = field.value.slice(field.selectionStart, field.selectionEnd);
+            useNotesStore.setState({
+              selection: text ? { id: activeNote.id, text, start: field.selectionStart } : null,
+            });
+          }}
           value={activeNote.content}
           onChange={(e) => updateNote(activeNote.id, { content: e.target.value })}
           placeholder="Write in markdown…"
           aria-label="Note content"
-          className="min-h-0 flex-1 resize-none rounded-none border-none p-6 font-mono text-sm leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
+          className="min-h-0 flex-1 resize-none mx-auto max-w-4xl selection:bg-amber-200/60 dark:selection:bg-amber-500/30 rounded-none border-none px-6 py-8 text-base leading-8 shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
       ) : (
         <ScrollArea className="min-h-0 flex-1">
           <MarkdownPreview content={activeNote.content} className="mx-auto max-w-2xl p-6" />
         </ScrollArea>
       )}
-
-      <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete note?</DialogTitle>
-            <DialogDescription>
-              “{activeNote.title || "Untitled"}” will be permanently deleted. This cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmDelete(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                deleteNote(activeNote.id);
-                setConfirmDelete(false);
-                toast.success(`Deleted "${activeNote.title || "Untitled"}"`);
-              }}
-            >
-              Delete
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <div className="flex shrink-0 items-center justify-between border-t px-4 py-2 text-xs text-muted-foreground">
+        <span>{selection ? `${selection.text.length} characters selected` : "Markdown"}</span>
+        <Button size="xs" variant="ghost" onClick={onAsk} aria-keyshortcuts="Control+k Meta+k">
+          <SparklesIcon className="text-[var(--agent-ink)]" />
+          {selection ? "Ask about selection" : "Ask about note"}
+          {tab === "edit" && <Kbd className="hidden md:inline-flex">Ctrl / ⌘ K</Kbd>}
+        </Button>
+      </div>
     </div>
+  );
+};
+
+export const DeleteReview = () => {
+  const note = useNotesStore((state) => state.reviewDeletes[0]);
+  if (!note) {
+    return null;
+  }
+  const finish = (remove: boolean) => {
+    const result = useNotesStore.getState().finishDelete(note, remove);
+    if (result === "stale") {
+      toast.error("The note changed. Review it again before deleting.");
+    }
+    if (result === "deleted") {
+      toast.success(`Deleted "${note.title || "Untitled"}"`);
+    }
+  };
+  return (
+    <Dialog
+      key={note.id}
+      open
+      onOpenChange={(open) => {
+        if (!open) {
+          finish(false);
+        }
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Delete note?</DialogTitle>
+          <DialogDescription>
+            “{note.title || "Untitled"}” will be permanently deleted. This cannot be undone.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => finish(false)}>
+            Cancel
+          </Button>
+          <Button variant="destructive" onClick={() => finish(true)}>
+            Delete
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 };
