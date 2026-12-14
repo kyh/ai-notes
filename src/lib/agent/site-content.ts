@@ -29,7 +29,7 @@ export interface ProsePage {
 export const siteSummary = `${siteConfig.name} is a local-first notes app with an AI assistant that summarizes, tags, rewrites, and reorganizes your notes in plain language. It is also a free, open-source Next.js template you can fork.`;
 
 export const introParagraphs: string[] = [
-  `${siteConfig.name} is a two-pane markdown notes app — a searchable, taggable list on one side and an editor with live preview on the other — plus an assistant sidebar you talk to in natural language. Ask it to summarize your meeting notes, tag everything, turn a week plan into a checklist, or tighten a blog draft, and it edits the notes in place while you watch.`,
+  `${siteConfig.name} is a two-pane markdown notes app — a searchable, taggable list on one side and an editor with live preview on the other — with a command palette for working with selected text or whole notes. Ask it to summarize your meeting notes, tag everything, turn a week plan into a checklist, or tighten a blog draft, and it edits the notes in place while you watch.`,
   "Notes live in your browser's local storage. There is no account, no sign-up, and no database: the app opens with a handful of example notes so the assistant has something to work with, and everything you write stays on your device until you send a message to the assistant.",
   `The assistant runs on eve, Vercel's agent framework, and calls the model through the Vercel AI Gateway. On the hosted site you bring your own AI Gateway key; the notes editor works without one. The whole app is MIT licensed at ${siteConfig.repository}, meant to be forked as a starting point for agent-native apps.`,
 ];

@@ -4,7 +4,7 @@ AI-native notes — capture, organize, and rewrite your notes in natural languag
 
 ## Try it in the workspace
 
-Highlight a passage to **Shorten**, **Expand**, or **Explain** it. Passage edits check the original text before replacing it. With no selection, the same controls work on the active note. Ask to open another note in Markdown preview by name.
+Press ⌘K or Ctrl K to open Ask AI. Highlight a passage and choose **Ask about selection** to **Shorten**, **Expand**, or **Explain** it. Passage edits check the original text before replacing it. With no selection, the same controls work on the active note. Ask to open another note in Markdown preview by name.
 
 Ask “Show planning notes that mention Tuesday,” “Open the second result in preview,” or “Highlight the first action item.” The library and editor use the same filters, selection, and view state as the assistant. Note deletions use the same confirmation dialog regardless of who starts them.
 
