@@ -1,11 +1,13 @@
 "use client";
 
+import Image from "next/image";
 import * as React from "react";
-import { NotebookPenIcon, SparklesIcon } from "lucide-react";
+import { MenuIcon, SparklesIcon } from "lucide-react";
 
-import { useNotesStore } from "@/lib/notes-store";
+import { Kbd } from "@/components/ui/kbd";
 import { ChatPanel } from "@/components/chat/chat-panel";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { useNotesStore } from "@/lib/notes-store";
 import { DeleteReview, NoteEditor } from "@/components/notes/note-editor";
 import { NoteList } from "@/components/notes/note-list";
 import { Button } from "@/components/ui/button";
@@ -35,17 +37,38 @@ const AppSkeleton = () => (
       <Skeleton className="h-4 w-full max-w-lg" />
       <Skeleton className="h-4 w-full max-w-md" />
     </div>
-    <div className="hidden w-[24rem] shrink-0 border-l p-4 md:block">
-      <Skeleton className="h-8 w-full" />
-    </div>
   </>
 );
 
 export const NotesApp = () => {
-  const library = useNotesStore((state) => state.libraryOpen);
+  const listOpen = useNotesStore((state) => state.libraryOpen);
   const active = useNotesStore((state) => state.activeNoteId);
   const [chatOpen, setChatOpen] = React.useState(false);
-  const [surface, setSurface] = React.useState<HTMLDivElement | null>(null);
+  const openPalette = () => setChatOpen(true);
+  React.useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === "k" &&
+        !event.defaultPrevented &&
+        !event.repeat
+      ) {
+        event.preventDefault();
+        if (chatOpen) {
+          setChatOpen(false);
+          return;
+        }
+        const { target } = event;
+        if (target instanceof HTMLElement && target.closest('[role="dialog"]')) {
+          return;
+        }
+        setChatOpen(true);
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [chatOpen]);
+
   // Notes hydrate from localStorage on the client; gate the panes behind a
   // mount check so server and first client render agree.
   const mounted = React.useSyncExternalStore(
@@ -55,52 +78,48 @@ export const NotesApp = () => {
   );
 
   return (
-    <div className="flex h-dvh flex-col">
-      <header className="flex h-12 shrink-0 items-center justify-between border-b px-4">
+    <div className="flex h-dvh min-w-0 flex-col overflow-hidden bg-background">
+      <header className="flex h-13 shrink-0 items-center justify-between border-b px-4">
         <div className="flex items-center gap-2">
-          <NotebookPenIcon className="size-4" />
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            className="md:hidden"
+            aria-label="Toggle notes"
+            aria-expanded={listOpen}
+            onClick={() => useNotesStore.setState({ libraryOpen: !listOpen })}
+          >
+            <MenuIcon />
+          </Button>
+          <Image src="/favicon/favicon.svg" alt="" width={24} height={24} unoptimized />
           <h1 className="text-sm font-semibold tracking-tight">AI Notes</h1>
         </div>
         <div className="flex items-center gap-1">
-          <Button
-            className="md:hidden"
-            variant="ghost"
-            size="sm"
-            aria-expanded={library}
-            onClick={() => useNotesStore.setState({ libraryOpen: !library })}
-          >
-            Library
-          </Button>
           <ThemeToggle />
           <Button
             variant={chatOpen ? "secondary" : "ghost"}
             size="sm"
-            onClick={() => setChatOpen((open) => !open)}
-            aria-label="Toggle assistant"
+            onClick={() => openPalette()}
+            aria-label="Ask AI"
+            aria-keyshortcuts="Control+k Meta+k"
+            aria-expanded={chatOpen}
           >
             <SparklesIcon />
-            Assistant
+            Ask AI <Kbd className="hidden sm:inline-flex">⌘ K</Kbd>
           </Button>
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
         {mounted ? (
           <>
-            <div
-              className={
-                library
-                  ? "flex max-md:fixed max-md:inset-y-12 max-md:left-0 max-md:z-20 bg-background shadow-lg"
-                  : "hidden md:flex"
-              }
-            >
+            <div className={listOpen ? "flex max-md:w-full" : "hidden md:flex"}>
               <NoteList />
             </div>
-            <div className="flex min-w-0 flex-1 flex-col">
-              <div ref={setSurface} />
-              <NoteEditor key={active} onAsk={() => surface?.querySelector("input")?.focus()} />
+            <div className={listOpen ? "hidden min-w-0 flex-1 md:flex" : "flex min-w-0 flex-1"}>
+              <NoteEditor key={active} onAsk={openPalette} />
             </div>
             <DeleteReview />
-            <ChatPanel surface={surface} open={chatOpen} onClose={() => setChatOpen(false)} />
+            <ChatPanel open={chatOpen} onOpenChange={setChatOpen} />
           </>
         ) : (
           <AppSkeleton />

@@ -23,7 +23,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -179,21 +178,23 @@ export const NoteEditor = ({ onAsk }: { onAsk: () => void }) => {
           onChange={(e) => updateNote(activeNote.id, { content: e.target.value })}
           placeholder="Write in markdown…"
           aria-label="Note content"
-          className="min-h-0 flex-1 resize-none mx-auto max-w-4xl rounded-none border-none px-6 py-8 text-base leading-8 shadow-none focus-visible:ring-0 dark:bg-transparent"
+          className="min-h-0 flex-1 resize-none mx-auto max-w-4xl rounded-none border-none px-6 pt-8 pb-20 text-base leading-8 shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
       ) : (
         <ScrollArea className="min-h-0 flex-1">
           <MarkdownPreview content={activeNote.content} className="mx-auto max-w-2xl p-6" />
         </ScrollArea>
       )}
-      <div className="flex shrink-0 items-center justify-between border-t px-4 py-2 text-xs text-muted-foreground">
-        <span>{selection ? `${selection.text.length} characters selected` : "Markdown"}</span>
-        <Button size="xs" variant="ghost" onClick={onAsk} aria-keyshortcuts="Control+k Meta+k">
-          <SparklesIcon className="text-agent" />
-          {selection ? "Ask about selection" : "Ask about note"}
-          {tab === "edit" && <Kbd className="hidden md:inline-flex">Ctrl / ⌘ K</Kbd>}
+      {selection && (
+        <Button
+          size="sm"
+          className="fixed bottom-4 left-1/2 z-30 -translate-x-1/2 shadow-md"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onAsk}
+        >
+          <SparklesIcon /> Ask about selection
         </Button>
-      </div>
+      )}
     </div>
   );
 };
