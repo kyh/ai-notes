@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, test } from "node:test";
-import type { MessageStreamEvent } from "eve/client";
+import type { MessageStreamEvent } from "@/lib/tool-stream";
 
-import { applyStreamEvent } from "@/lib/chat-bridge";
+import { createNoteTurn } from "@/lib/note-turn";
+import { buildNotesContext } from "@/lib/notes-context";
 import type { Note } from "@/lib/note-schema";
 import { useNotesStore } from "@/lib/notes-store";
 
@@ -17,7 +18,7 @@ const note = (overrides: Partial<Note> = {}): Note => ({
 });
 
 const seedStore = (notes: Note[], activeNoteId: string | null = null) => {
-  useNotesStore.setState({ activeNoteId, notes, seeded: true });
+  useNotesStore.setState({ ...useNotesStore.getInitialState(), activeNoteId, notes, seeded: true });
 };
 
 type ActionResultEvent = Extract<MessageStreamEvent, { type: "action.result" }>;
@@ -36,8 +37,9 @@ const toolResult = (toolName: string, output: ToolResult["output"]): MessageStre
 });
 
 /** Mirrors the chat panel: the store is re-read for every streamed event. */
-const stream = (...events: MessageStreamEvent[]) =>
-  events.map((event) => applyStreamEvent(event, useNotesStore.getState()));
+const context = (full = false) => buildNotesContext(useNotesStore.getState(), full, "light");
+const start = () => createNoteTurn(context(), () => assert.fail("unexpected theme change"));
+const stream = (...events: MessageStreamEvent[]) => events.map(start());
 
 beforeEach(() => {
   seedStore([]);
@@ -200,26 +202,106 @@ describe("streaming tool results into the store", () => {
 
     const notifications = stream(toolResult("delete_note", { id: "note-1" }));
 
+    const state = useNotesStore.getState();
+    const [requested] = state.reviewDeletes;
+    assert.ok(requested);
+    assert.equal(state.notes.length, 2);
+    assert.equal(state.finishDelete(requested, true), "deleted");
     assert.deepEqual(
       useNotesStore.getState().notes.map((n) => n.id),
       ["note-2"],
     );
     assert.equal(useNotesStore.getState().activeNoteId, null);
-    assert.deepEqual(notifications, [{ message: 'Deleted "Standup"', tone: "success" }]);
+    assert.deepEqual(notifications, [null]);
   });
 
   test("an update aimed at a note the user just deleted surfaces as an error", () => {
     seedStore([note()], "note-1");
 
-    const notifications = stream(
-      toolResult("delete_note", { id: "note-1" }),
-      toolResult("update_note", { id: "note-1", title: "Renamed" }),
-    );
+    const apply = start();
+    useNotesStore.getState().deleteNote("note-1");
+    const notifications = [apply(toolResult("update_note", { id: "note-1", title: "Renamed" }))];
 
     assert.deepEqual(useNotesStore.getState().notes, []);
     assert.deepEqual(notifications, [
-      { message: 'Deleted "Standup"', tone: "success" },
       { message: "The assistant tried to update a note that no longer exists", tone: "error" },
     ]);
+  });
+});
+
+describe("workspace parity", () => {
+  test("keeps the payload JSON-safe and requires full context for cross-note rewrites", () => {
+    seedStore([note(), note({ id: "other" })], "note-1");
+    const minimal = context();
+    const serialized = JSON.stringify(minimal);
+    assert.deepEqual(minimal, JSON.parse(serialized));
+    assert.equal(minimal.notes[1]?.content, undefined);
+    const edit = toolResult("update_note", { id: "other", content: "new" });
+    assert.equal(start()(edit)?.tone, "error");
+    const full = context(true);
+    assert.equal(full.notes[1]?.content, note().content);
+    assert.equal(createNoteTurn(full, () => assert.fail())(edit)?.tone, "success");
+    assert.equal(useNotesStore.getState().notes[1]?.content, "new");
+  });
+  test("filter, preview, select text, change theme and reset filters", () => {
+    seedStore([note(), note({ id: "other", tags: [] })], "other");
+    const themes: string[] = [];
+    const apply = createNoteTurn(context(), (theme) => themes.push(theme));
+    apply(toolResult("filter_notes", { query: "SHIP", tag: "work" }));
+    assert.deepEqual(context().visibleIds, ["note-1"]);
+    apply(toolResult("open_note", { id: "note-1", mode: "preview" }));
+    assert.equal(context().mode, "preview");
+    assert.equal(context().activeNoteId, "note-1");
+    apply(toolResult("select_passage", { id: "note-1", passage: "shipped", occurrence: 1 }));
+    assert.equal(context().selection, "shipped");
+    assert.equal(context().mode, "edit");
+    apply(toolResult("set_theme", { theme: "dark" }));
+    apply(toolResult("set_theme", { theme: "invalid" }));
+    assert.deepEqual(themes, ["dark"]);
+    apply(toolResult("filter_notes", { query: "", tag: null }));
+    assert.equal(context().visibleIds.length, 2);
+  });
+  test("scoped edits reject full replacements and cannot be replayed", () => {
+    seedStore([note()], "note-1");
+    useNotesStore.setState({ selection: { id: "note-1", start: 2, text: "shipped" } });
+    const apply = start();
+    assert.equal(
+      apply(toolResult("update_note", { id: "note-1", content: "whole" }))?.tone,
+      "error",
+    );
+    apply(toolResult("replace_passage", { replacement: "built" }));
+    apply(toolResult("replace_passage", { replacement: "second" }));
+    assert.equal(context().notes[0]?.content, "- built the bridge");
+    assert.equal(context().selection, null);
+  });
+  test("a passage rewrite can be followed by a title and tag edit in the same turn", () => {
+    seedStore([note()], "note-1");
+    useNotesStore.setState({ selection: { id: "note-1", start: 2, text: "shipped" } });
+    const apply = start();
+    assert.equal(apply(toolResult("replace_passage", { replacement: "built" }))?.tone, "success");
+    assert.equal(
+      apply(toolResult("update_note", { id: "note-1", title: "Launch", tags: ["done"] }))?.tone,
+      "success",
+    );
+    const [updated] = context().notes;
+    assert.equal(updated?.content, "- built the bridge");
+    assert.equal(updated?.title, "Launch");
+    assert.deepEqual(updated?.tags, ["done"]);
+    useNotesStore.getState().updateNote("note-1", { title: "Mine" });
+    assert.equal(apply(toolResult("update_note", { id: "note-1", title: "Other" }))?.tone, "error");
+    assert.equal(context().notes[0]?.title, "Mine");
+  });
+  test("never overwrites a concurrent edit or confirms a stale delete", () => {
+    const original = note();
+    seedStore([original], original.id);
+    const apply = start();
+    apply(toolResult("delete_note", { id: original.id }));
+    useNotesStore.getState().updateNote(original.id, { content: "keep mine" });
+    assert.equal(
+      apply(toolResult("update_note", { id: original.id, content: "other" }))?.tone,
+      "error",
+    );
+    assert.equal(useNotesStore.getState().finishDelete(original, true), "stale");
+    assert.equal(context().notes[0]?.content, "keep mine");
   });
 });

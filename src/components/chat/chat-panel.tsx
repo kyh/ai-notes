@@ -1,13 +1,15 @@
 "use client";
 
 import * as React from "react";
-import type { MessageStreamEvent } from "eve/client";
+import { createPortal } from "react-dom";
+import { useTheme } from "next-themes";
 import type { EveMessage, EveMessagePart } from "eve/react";
 import { useEveAgent } from "eve/react";
 import { ArrowUpIcon, CheckIcon, KeyIcon, Loader2Icon, SparklesIcon, XIcon } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
 
+import { InlineActions } from "@/components/inline-actions";
 import { MarkdownPreview } from "@/components/notes/markdown-preview";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -15,9 +17,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { useLocalStorage } from "@/hooks/use-local-storage";
 import { isAtBottom } from "@/lib/autoscroll";
-import { applyStreamEvent } from "@/lib/chat-bridge";
-import type { NotesContext } from "@/lib/notes-context";
+import { createNoteTurn } from "@/lib/note-turn";
+import { buildNotesContext } from "@/lib/notes-context";
 import { useNotesStore } from "@/lib/notes-store";
+import { createToolStream } from "@/lib/tool-stream";
 import { cn } from "cn";
 import { ApiKeyDialog, GATEWAY_API_KEY_STORAGE_KEY } from "./api-key-dialog";
 
@@ -28,24 +31,6 @@ const EXAMPLE_PROMPTS = [
   "Turn my week plan into a checklist",
   "What did I say about hiring?",
 ];
-
-const buildNotesContext = (): NotesContext => {
-  const { notes, activeNoteId } = useNotesStore.getState();
-  return {
-    activeNoteId,
-    notes: notes.map((note) => ({
-      // Full body only for the active note; `undefined` is dropped by JSON.
-      content: note.id === activeNoteId ? note.content : undefined,
-      id: note.id,
-      snippet: note.content.slice(0, 200),
-      tags: note.tags,
-      title: note.title,
-      updatedAt: note.updatedAt,
-    })),
-    now: new Date().toISOString(),
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  };
-};
 
 /**
  * BYO-key transport: the stored gateway key rides as a bearer header on
@@ -61,20 +46,6 @@ const resolveAuthHeaders = (): Readonly<Record<string, string>> => {
   return key !== null && key.length > 0 ? { authorization: `Bearer ${key}` } : {};
 };
 
-const applyToolResult = (event: MessageStreamEvent): void => {
-  // Read the store per event: a create and its follow-up update arrive as two
-  // events, and the second has to see the first one's note.
-  const notification = applyStreamEvent(event, useNotesStore.getState());
-  if (notification === null) {
-    return;
-  }
-  if (notification.tone === "error") {
-    toast.error(notification.message);
-  } else {
-    toast.success(notification.message);
-  }
-};
-
 /**
  * Auth-shaped failures: a 401 from the channel (keyless in prod), a
  * rejected gateway key at the model call, or a missing server key in dev.
@@ -84,15 +55,20 @@ const isAuthError = (error: Error): boolean =>
   /unauthorized|forbidden|authentication|api.?key|credential|401|403/iu.test(error.message);
 
 // -----------------------------------------------------------------------------
-// Message rendering — eve's default reducer projects `data.messages` in the
-// AI SDK UIMessage convention: text parts plus `dynamic-tool` parts.
+// Message rendering — eve's default reducer projects `agent.messages` in the
+// AI SDK UIMessage convention: text parts plus `tool` parts.
 // -----------------------------------------------------------------------------
 
-type DynamicToolPart = Extract<EveMessagePart, { type: "dynamic-tool" }>;
+type DynamicToolPart = Extract<EveMessagePart, { type: "tool" }>;
 
 const TOOL_LABELS = {
   create_note: { active: "Creating note", done: "Created note" },
-  delete_note: { active: "Deleting note", done: "Deleted note" },
+  delete_note: { active: "Requesting deletion", done: "Deletion requested" },
+  open_note: { active: "Opening note", done: "Open note" },
+  select_passage: { active: "Finding passage", done: "Select passage" },
+  replace_passage: { active: "Rewriting passage", done: "Rewrite passage" },
+  filter_notes: { active: "Filtering notes", done: "Filter notes" },
+  set_theme: { active: "Changing theme", done: "Change theme" },
   update_note: { active: "Updating note", done: "Updated note" },
 } satisfies Record<string, { active: string; done: string }>;
 
@@ -108,10 +84,10 @@ const toolInputPreviewSchema = z.object({
 type ToolOutcome = "active" | "done" | "failed";
 
 const toolOutcome = (state: DynamicToolPart["state"]): ToolOutcome => {
-  if (state === "output-available") {
+  if (state === "completed") {
     return "done";
   }
-  if (state === "output-error" || state === "output-denied") {
+  if (state === "failed" || state === "rejected" || state === "cancelled") {
     return "failed";
   }
   return "active";
@@ -126,20 +102,20 @@ const TOOL_ICONS: Record<ToolOutcome, React.ReactNode> = {
 const ToolChip = ({ part }: { part: DynamicToolPart }) => {
   const notes = useNotesStore((state) => state.notes);
 
-  if (!isLabeledTool(part.toolName)) {
+  if (!isLabeledTool(part.name)) {
     return null;
   }
-  const labels = TOOL_LABELS[part.toolName];
+  const labels = TOOL_LABELS[part.name];
 
   const outcome = toolOutcome(part.state);
   const label = { active: labels.active, done: labels.done, failed: "Tool call failed" }[outcome];
 
   let detail = "";
-  if (part.state === "input-available" || part.state === "output-available") {
+  if (part.state === "running" || part.state === "completed") {
     const input = toolInputPreviewSchema.safeParse(part.input);
     if (input.success) {
       detail =
-        part.toolName === "create_note"
+        part.name === "create_note"
           ? (input.data.title ?? "")
           : (notes.find((n) => n.id === input.data.id)?.title ?? "");
     }
@@ -173,7 +149,7 @@ const ChatMessage = ({ message }: { message: EveMessage }) => {
         if (part.type === "text" && part.text.length > 0) {
           return <MarkdownPreview key={key} content={part.text} />;
         }
-        if (part.type === "dynamic-tool") {
+        if (part.type === "tool") {
           return <ToolChip key={key} part={part} />;
         }
         return null;
@@ -183,11 +159,19 @@ const ChatMessage = ({ message }: { message: EveMessage }) => {
 };
 
 interface ChatPanelProps {
+  surface: HTMLDivElement | null;
   open: boolean;
   onClose: () => void;
 }
 
-export const ChatPanel = ({ open, onClose }: ChatPanelProps) => {
+export const ChatPanel = ({ surface, open, onClose }: ChatPanelProps) => {
+  const [instruction, setInstruction] = React.useState("");
+  const [includeLibrary, setIncludeLibrary] = React.useState(false);
+  const { resolvedTheme, setTheme } = useTheme();
+  const currentTurn = React.useRef<ReturnType<typeof createNoteTurn> | null>(null);
+  const selection = useNotesStore((state) => state.selection);
+  const active = useNotesStore((state) => state.activeNoteId);
+  const selected = selection?.id === active ? selection.text : "";
   const [input, setInput] = React.useState("");
   const [showApiKeyDialog, setShowApiKeyDialog] = React.useState(false);
   const [apiKey, , removeApiKey] = useLocalStorage(GATEWAY_API_KEY_STORAGE_KEY, "");
@@ -195,9 +179,11 @@ export const ChatPanel = ({ open, onClose }: ChatPanelProps) => {
   const transcriptRef = React.useRef<HTMLDivElement>(null);
   const pinnedToBottomRef = React.useRef(true);
 
+  const stream = React.useMemo(() => createToolStream(), []);
   const agent = useEveAgent({
     headers: resolveAuthHeaders,
     onError: (error) => {
+      currentTurn.current = null;
       if (isAuthError(error)) {
         removeApiKey();
         toast.error("Invalid API key. Please enter a valid Vercel AI Gateway API key.");
@@ -206,12 +192,21 @@ export const ChatPanel = ({ open, onClose }: ChatPanelProps) => {
         toast.error(error.message || "Something went wrong");
       }
     },
-    onEvent: applyToolResult,
+    onEvent: (event) =>
+      stream(event, (action) => {
+        const notice = currentTurn.current?.(action);
+        if (notice) {
+          toast[notice.tone](notice.message);
+        }
+      }),
+    onFinish: () => {
+      currentTurn.current = null;
+    },
   });
-  const { data, status, error } = agent;
+  const { status, error } = agent;
 
-  const isLoading = status === "submitted" || status === "streaming";
-  const showKeyNotice = status === "error" && error !== undefined && isAuthError(error);
+  const isLoading = status !== "idle";
+  const showKeyNotice = error !== undefined && isAuthError(error);
 
   // Follow the transcript as it grows. Watching the rendered height catches
   // streamed tokens too, which appending-message deps would miss.
@@ -244,24 +239,56 @@ export const ChatPanel = ({ open, onClose }: ChatPanelProps) => {
 
   const needsKey = !apiKey && process.env.NODE_ENV !== "development";
 
-  const send = async (text: string) => {
+  const send = async (text: string): Promise<boolean> => {
     const trimmed = text.trim();
-    if (!trimmed || isLoading) {
-      return;
+    if (!trimmed || isLoading || currentTurn.current) {
+      return false;
     }
     if (needsKey) {
       setShowApiKeyDialog(true);
-      return;
+      return false;
     }
-    const turn = agent.send(trimmed, { clientContext: buildNotesContext() });
-    setInput("");
+    const clientContext = buildNotesContext(
+      useNotesStore.getState(),
+      includeLibrary,
+      resolvedTheme ?? "system",
+    );
+    const apply = createNoteTurn(clientContext, setTheme);
+    currentTurn.current = apply;
     try {
-      await turn;
+      await agent.send(trimmed, { clientContext });
+      setIncludeLibrary(false);
+      return true;
     } catch {
-      // Failures surface via status/error/onError.
+      if (currentTurn.current === apply) {
+        currentTurn.current = null;
+      }
+      return false;
+    }
+  };
+  const submitChat = async () => {
+    if (await send(input)) {
+      setInput("");
     }
   };
 
+  const scope = active ? "Note" : "Library";
+  const defaults: [string, string][] = active
+    ? [
+        ["Tighten", "Rewrite the active note more concisely, preserving facts and Markdown."],
+        [
+          "Make checklist",
+          "Turn actionable items in the active note into Markdown checkboxes in place.",
+        ],
+        ["Auto-tag", "Add up to three relevant tags to the active note."],
+      ]
+    : [
+        ["Organize", "Tag notes by topic."],
+        [
+          "New outline",
+          "Create a project outline note with sections for goals, timeline and owners.",
+        ],
+      ];
   const handleTextareaFocus = () => {
     if (needsKey) {
       setShowApiKeyDialog(true);
@@ -270,9 +297,55 @@ export const ChatPanel = ({ open, onClose }: ChatPanelProps) => {
 
   return (
     <>
+      {surface &&
+        createPortal(
+          <>
+            <InlineActions
+              draft={instruction}
+              onDraftChange={setInstruction}
+              onCancel={() => agent.cancel()}
+              label={selected ? "Selection" : scope}
+              prompts={
+                selected
+                  ? [
+                      ["Shorten", "Shorten just this passage in place."],
+                      ["Expand", "Expand this passage in place."],
+                      ["Explain", "Explain this passage without editing."],
+                    ]
+                  : defaults
+              }
+              placeholder="Ask or edit in place…"
+              busy={isLoading}
+              last={agent.messages.at(-1)}
+              onRun={send}
+            />
+            <div className="mx-4 mb-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  className="accent-agent"
+                  checked={includeLibrary}
+                  disabled={isLoading}
+                  onChange={(event) => setIncludeLibrary(event.target.checked)}
+                />
+                Include full library for this request
+              </label>
+              {selected && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => useNotesStore.setState({ selection: null })}
+                >
+                  Clear selection
+                </Button>
+              )}
+            </div>
+          </>,
+          surface,
+        )}
       <aside
         className={cn(
-          "w-[24rem] shrink-0 flex-col border-l bg-background",
+          "w-[24rem] max-xl:fixed max-xl:inset-y-0 max-xl:right-0 max-xl:z-30 max-xl:shadow-xl max-md:w-full shrink-0 flex-col border-l bg-background",
           open ? "flex" : "hidden",
         )}
       >
@@ -288,7 +361,7 @@ export const ChatPanel = ({ open, onClose }: ChatPanelProps) => {
 
         <ScrollArea className="min-h-0 flex-1" viewportRef={viewportRef}>
           <div ref={transcriptRef} className="flex flex-col gap-4 p-4">
-            {data.messages.length === 0 ? (
+            {agent.messages.length === 0 ? (
               <div className="flex flex-col gap-3 pt-6">
                 <p className="text-sm text-muted-foreground">
                   Ask about your notes, or have them rewritten, tagged, and reorganized for you.
@@ -309,9 +382,9 @@ export const ChatPanel = ({ open, onClose }: ChatPanelProps) => {
                 </div>
               </div>
             ) : (
-              data.messages.map((message) => <ChatMessage key={message.id} message={message} />)
+              agent.messages.map((message) => <ChatMessage key={message.id} message={message} />)
             )}
-            {status === "submitted" && (
+            {status === "busy" && (
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Loader2Icon className="size-3 animate-spin" />
                 Thinking…
@@ -337,7 +410,7 @@ export const ChatPanel = ({ open, onClose }: ChatPanelProps) => {
           className="shrink-0 border-t p-3"
           onSubmit={(e) => {
             e.preventDefault();
-            send(input);
+            void submitChat();
           }}
         >
           <div className="rounded-lg border bg-background transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
@@ -348,7 +421,7 @@ export const ChatPanel = ({ open, onClose }: ChatPanelProps) => {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  send(input);
+                  void submitChat();
                 }
               }}
               placeholder="Ask about your notes…"

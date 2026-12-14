@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import type { MessageStreamEvent } from "eve/client";
+import type { MessageStreamEvent } from "@/lib/tool-stream";
 
 import { resolveToolResult } from "@/lib/chat-bridge";
 import type { Note } from "@/lib/note-schema";

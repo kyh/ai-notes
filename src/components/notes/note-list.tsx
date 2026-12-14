@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { formatDistanceToNow } from "date-fns";
-import { PlusIcon, SearchIcon } from "lucide-react";
+import { PlusIcon, SearchIcon, XIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "cn";
+import { visibleNotes } from "@/lib/notes-context";
 import { useNotesStore } from "@/lib/notes-store";
 
 /** Cheap markdown → plain text for list snippets. */
@@ -35,35 +36,28 @@ export const NoteList = () => {
   const setActiveNote = useNotesStore((state) => state.setActiveNote);
   const createNote = useNotesStore((state) => state.createNote);
 
-  const [query, setQuery] = React.useState("");
-  const [tagFilter, setTagFilter] = React.useState<string | null>(null);
+  const query = useNotesStore((state) => state.query);
+  const tagFilter = useNotesStore((state) => state.tagFilter);
 
   const allTags = React.useMemo(
     () => [...new Set(notes.flatMap((note) => note.tags))].toSorted(),
     [notes],
   );
 
-  const visibleNotes = React.useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return notes
-      .toSorted((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-      .filter((note) => tagFilter === null || note.tags.includes(tagFilter))
-      .filter(
-        (note) =>
-          q === "" ||
-          note.title.toLowerCase().includes(q) ||
-          note.content.toLowerCase().includes(q),
-      );
-  }, [notes, query, tagFilter]);
+  const matches = React.useMemo(
+    () => visibleNotes({ notes, query, tagFilter }),
+    [notes, query, tagFilter],
+  );
 
   return (
-    <div className="flex w-72 shrink-0 flex-col border-r lg:w-80">
+    <div className="flex w-72 shrink-0 flex-col border-r bg-muted/25 lg:w-80">
       <div className="flex shrink-0 items-center gap-2 p-3 pb-2">
         <div className="relative flex-1">
           <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            aria-label="Search notes"
+            onChange={(e) => useNotesStore.setState({ query: e.target.value })}
             placeholder="Search notes…"
             className="h-8 pl-8 text-sm"
           />
@@ -74,7 +68,9 @@ export const NoteList = () => {
               <Button
                 variant="outline"
                 size="icon-sm"
-                onClick={() => createNote()}
+                onClick={() => {
+                  createNote();
+                }}
                 aria-label="New note"
               />
             }
@@ -86,7 +82,7 @@ export const NoteList = () => {
       </div>
 
       {allTags.length > 0 && (
-        <div className="flex shrink-0 flex-wrap gap-1 px-3 pb-2">
+        <div className="flex max-h-28 shrink-0 flex-wrap gap-1 overflow-y-auto px-3 pb-2">
           {allTags.map((tag) => (
             <Badge
               key={tag}
@@ -99,7 +95,7 @@ export const NoteList = () => {
                   aria-label={`Filter by ${tag}`}
                 />
               }
-              onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
+              onClick={() => useNotesStore.setState({ tagFilter: tagFilter === tag ? null : tag })}
             >
               {tag}
             </Badge>
@@ -107,9 +103,23 @@ export const NoteList = () => {
         </div>
       )}
 
+      <div className="flex h-8 shrink-0 items-center justify-between border-b px-3 text-xs text-muted-foreground">
+        <span>
+          {matches.length} {matches.length === 1 ? "note" : "notes"}
+        </span>
+        {(query || tagFilter) && (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => useNotesStore.setState({ query: "", tagFilter: null })}
+          >
+            <XIcon /> Clear filters
+          </Button>
+        )}
+      </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-0.5 p-2">
-          {visibleNotes.length === 0 ? (
+          {matches.length === 0 ? (
             <Empty className="py-10">
               <EmptyHeader>
                 <EmptyTitle className="text-sm">No notes found</EmptyTitle>
@@ -121,14 +131,19 @@ export const NoteList = () => {
               </EmptyHeader>
             </Empty>
           ) : (
-            visibleNotes.map((note) => (
+            matches.map((note) => (
               <button
                 key={note.id}
+                aria-current={note.id === activeNoteId ? "page" : undefined}
                 type="button"
-                onClick={() => setActiveNote(note.id)}
+                onClick={() => {
+                  setActiveNote(note.id);
+                }}
                 className={cn(
                   "flex w-full flex-col gap-1 rounded-md p-2.5 text-left transition-colors",
-                  note.id === activeNoteId ? "bg-muted" : "hover:bg-muted/60",
+                  note.id === activeNoteId
+                    ? "bg-agent-soft ring-1 ring-agent/15"
+                    : "hover:bg-muted/60",
                 )}
               >
                 <div className="flex items-baseline justify-between gap-2">
