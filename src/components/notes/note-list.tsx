@@ -142,7 +142,7 @@ export const NoteList = () => {
                 className={cn(
                   "flex w-full flex-col gap-1 rounded-md p-2.5 text-left transition-colors",
                   note.id === activeNoteId
-                    ? "bg-amber-500/10 ring-1 ring-amber-500/20"
+                    ? "bg-agent-soft ring-1 ring-agent/15"
                     : "hover:bg-muted/60",
                 )}
               >

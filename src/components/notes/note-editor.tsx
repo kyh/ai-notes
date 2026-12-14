@@ -179,7 +179,7 @@ export const NoteEditor = ({ onAsk }: { onAsk: () => void }) => {
           onChange={(e) => updateNote(activeNote.id, { content: e.target.value })}
           placeholder="Write in markdown…"
           aria-label="Note content"
-          className="min-h-0 flex-1 resize-none mx-auto max-w-4xl selection:bg-amber-200/60 dark:selection:bg-amber-500/30 rounded-none border-none px-6 py-8 text-base leading-8 shadow-none focus-visible:ring-0 dark:bg-transparent"
+          className="min-h-0 flex-1 resize-none mx-auto max-w-4xl rounded-none border-none px-6 py-8 text-base leading-8 shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
       ) : (
         <ScrollArea className="min-h-0 flex-1">
@@ -189,7 +189,7 @@ export const NoteEditor = ({ onAsk }: { onAsk: () => void }) => {
       <div className="flex shrink-0 items-center justify-between border-t px-4 py-2 text-xs text-muted-foreground">
         <span>{selection ? `${selection.text.length} characters selected` : "Markdown"}</span>
         <Button size="xs" variant="ghost" onClick={onAsk} aria-keyshortcuts="Control+k Meta+k">
-          <SparklesIcon className="text-[var(--agent-ink)]" />
+          <SparklesIcon className="text-agent" />
           {selection ? "Ask about selection" : "Ask about note"}
           {tab === "edit" && <Kbd className="hidden md:inline-flex">Ctrl / ⌘ K</Kbd>}
         </Button>

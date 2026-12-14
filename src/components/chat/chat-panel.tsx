@@ -323,7 +323,7 @@ export const ChatPanel = ({ surface, open, onClose }: ChatPanelProps) => {
               <label className="inline-flex cursor-pointer items-center gap-1.5">
                 <input
                   type="checkbox"
-                  className="accent-[var(--agent-ink)]"
+                  className="accent-agent"
                   checked={includeLibrary}
                   disabled={isLoading}
                   onChange={(event) => setIncludeLibrary(event.target.checked)}
